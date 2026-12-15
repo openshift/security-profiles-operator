@@ -179,6 +179,11 @@ func (r *PolicyMergeReconciler) mergeTypedProfiles(
 		return nil
 	}
 
+	var (
+		conflicts []error
+		merged    []string
+	)
+
 	for cntName, cntPartialProfiles := range partialProfiles {
 		r.log.Info("Merging profiles for container", "container", cntName)
 
@@ -210,6 +215,19 @@ func (r *PolicyMergeReconciler) mergeTypedProfiles(
 
 		res, err := createUpdateMergedProfile(
 			ctx, r.client, profileRecording, mergedRecordingName, mergedProfile, coverageAnnotation)
+		if errors.Is(err, util.ErrProfileOwnedByOtherRecording) {
+			// Keep the partial profiles of the container, and with them the
+			// recording, until the profile is deleted or labeled for the
+			// recording. The other containers get merged anyway.
+			r.record.Event(profileRecording, util.EventTypeWarning, reasonCannotCreateUpdate,
+				"keeping the partial profiles of container "+cntName+": "+err.Error())
+			r.log.Info("Not merging the profiles of container", "container", cntName, "reason", err.Error())
+
+			conflicts = append(conflicts, err)
+
+			continue
+		}
+
 		if err != nil {
 			r.record.Event(profileRecording, util.EventTypeWarning, reasonCannotCreateUpdate, err.Error())
 
@@ -217,9 +235,23 @@ func (r *PolicyMergeReconciler) mergeTypedProfiles(
 		}
 
 		r.log.Info("Created/updated profile", "action", res, "name", mergedRecordingName)
+
+		merged = append(merged, cntName)
 	}
 
-	return deletePartialProfiles(ctx, r.client, profileItem, profileRecording)
+	if len(conflicts) == 0 {
+		return deletePartialProfiles(ctx, r.client, profileItem, profileRecording, "")
+	}
+
+	for _, cntName := range merged {
+		if err := deletePartialProfiles(ctx, r.client, profileItem, profileRecording, cntName); err != nil {
+			return err
+		}
+	}
+
+	// Retry with backoff, so that the merge completes once the conflict got
+	// resolved.
+	return errors.Join(conflicts...)
 }
 
 type createUpdateFn func(
@@ -350,6 +382,12 @@ func createUpdateProfile(
 
 		return controllerutil.CreateOrUpdate(ctx, cl, mergedSp,
 			func() error {
+				if err := util.CheckRecordingOwner(
+					mergedSp, profileRecording.Name, profileRecording.Namespace,
+				); err != nil {
+					return fmt.Errorf("check merged profile owner: %w", err)
+				}
+
 				mergedSp.Spec = *mergedSpec
 				setMergedLabels(&mergedSp.ObjectMeta, profileRecording)
 
@@ -374,6 +412,12 @@ func createUpdateProfile(
 
 		return controllerutil.CreateOrUpdate(ctx, cl, mergedSp,
 			func() error {
+				if err := util.CheckRecordingOwner(
+					mergedSp, profileRecording.Name, profileRecording.Namespace,
+				); err != nil {
+					return fmt.Errorf("check merged profile owner: %w", err)
+				}
+
 				mergedSp.Spec = *mergedSpec
 				setMergedLabels(&mergedSp.ObjectMeta, profileRecording)
 
@@ -395,6 +439,12 @@ func createUpdateProfile(
 
 		return controllerutil.CreateOrUpdate(ctx, cl, mergedSp,
 			func() error {
+				if err := util.CheckRecordingOwner(
+					mergedSp, profileRecording.Name, profileRecording.Namespace,
+				); err != nil {
+					return fmt.Errorf("check merged profile owner: %w", err)
+				}
+
 				mergedSp.Spec = *mergedSpec
 				setMergedLabels(&mergedSp.ObjectMeta, profileRecording)
 

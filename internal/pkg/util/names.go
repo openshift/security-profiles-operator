@@ -27,7 +27,13 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	profilerecordingapi "sigs.k8s.io/security-profiles-operator/api/profilerecording/v1"
 )
+
+// ErrProfileOwnedByOtherRecording is returned when a recording would write a
+// profile which it did not record.
+var ErrProfileOwnedByOtherRecording = errors.New("profile is not owned by this recording")
 
 func NamespacedName(name, namespace string) types.NamespacedName {
 	return types.NamespacedName{
@@ -83,4 +89,53 @@ func KindBasedDNSLengthName(obj client.Object) string {
 	kind := obj.GetObjectKind().GroupVersionKind().Kind
 
 	return DNSLengthName(kind, "%s-%s", kind, obj.GetName())
+}
+
+// CheckRecordingOwner verifies that an existing profile was recorded by the
+// recording with the provided name and namespace. Recorded profiles are
+// cluster scoped and named after the recording and its container, which the
+// user creating the recording chooses, so without this check a recording
+// could overwrite any profile with a matching name. Objects which do not exist
+// yet pass the check. Existing objects without the recording labels were not
+// recorded by a recording of this version and are treated as foreign.
+func CheckRecordingOwner(profile client.Object, recordingName, recordingNamespace string) error {
+	if profile.GetResourceVersion() == "" {
+		return nil
+	}
+
+	labels := profile.GetLabels()
+
+	name, hasName := labels[profilerecordingapi.ProfileToRecordingLabel]
+	if !hasName {
+		return fmt.Errorf(
+			"%w: profile %s was not recorded, refusing to overwrite it by %s/%s",
+			ErrProfileOwnedByOtherRecording, profile.GetName(),
+			recordingNamespace, recordingName,
+		)
+	}
+
+	// Profiles recorded before the namespace label existed cannot be told
+	// apart from the ones of a recording with the same name in another
+	// namespace. The administrator can claim them for a recording by setting
+	// the label.
+	namespace, hasNamespace := labels[profilerecordingapi.ProfileToRecordingNamespaceLabel]
+	if !hasNamespace {
+		return fmt.Errorf(
+			"%w: profile %s has no %s label, refusing to overwrite it by %s/%s, "+
+				"set the label to the namespace of its recording to record it again",
+			ErrProfileOwnedByOtherRecording, profile.GetName(),
+			profilerecordingapi.ProfileToRecordingNamespaceLabel,
+			recordingNamespace, recordingName,
+		)
+	}
+
+	if name != recordingName || namespace != recordingNamespace {
+		return fmt.Errorf(
+			"%w: profile %s was recorded by %s/%s, not by %s/%s",
+			ErrProfileOwnedByOtherRecording, profile.GetName(),
+			namespace, name, recordingNamespace, recordingName,
+		)
+	}
+
+	return nil
 }

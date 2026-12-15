@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	profilerecordingapi "sigs.k8s.io/security-profiles-operator/api/profilerecording/v1"
 	seccompprofile "sigs.k8s.io/security-profiles-operator/api/seccompprofile/v1"
 )
 
@@ -73,6 +74,84 @@ func TestNameHashing(t *testing.T) {
 
 			name := KindBasedDNSLengthName(&tc.prof)
 			require.Equal(t, tc.labelName, name)
+		})
+	}
+}
+
+func TestCheckRecordingOwner(t *testing.T) {
+	t.Parallel()
+
+	profile := func(resourceVersion string, labels map[string]string) *seccompprofile.SeccompProfile {
+		return &seccompprofile.SeccompProfile{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:            "recording-container",
+				ResourceVersion: resourceVersion,
+				Labels:          labels,
+			},
+		}
+	}
+
+	owned := map[string]string{
+		profilerecordingapi.ProfileToRecordingLabel:          "recording",
+		profilerecordingapi.ProfileToRecordingNamespaceLabel: "namespace",
+	}
+
+	for _, tc := range []struct {
+		name    string
+		profile *seccompprofile.SeccompProfile
+		wantErr bool
+	}{
+		{
+			name:    "profile does not exist yet",
+			profile: profile("", nil),
+		},
+		{
+			name:    "profile recorded by the same recording",
+			profile: profile("1", owned),
+		},
+		{
+			name:    "profile not recorded",
+			profile: profile("1", map[string]string{"app": "foo"}),
+			wantErr: true,
+		},
+		{
+			name:    "profile without labels",
+			profile: profile("1", nil),
+			wantErr: true,
+		},
+		{
+			name: "profile recorded in another namespace",
+			profile: profile("1", map[string]string{
+				profilerecordingapi.ProfileToRecordingLabel:          "recording",
+				profilerecordingapi.ProfileToRecordingNamespaceLabel: "other",
+			}),
+			wantErr: true,
+		},
+		{
+			name: "profile recorded by another recording",
+			profile: profile("1", map[string]string{
+				profilerecordingapi.ProfileToRecordingLabel:          "other",
+				profilerecordingapi.ProfileToRecordingNamespaceLabel: "namespace",
+			}),
+			wantErr: true,
+		},
+		{
+			name: "profile recorded before the namespace label existed",
+			profile: profile("1", map[string]string{
+				profilerecordingapi.ProfileToRecordingLabel: "recording",
+			}),
+			wantErr: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := CheckRecordingOwner(tc.profile, "recording", "namespace")
+			if tc.wantErr {
+				require.ErrorIs(t, err, ErrProfileOwnedByOtherRecording)
+			} else {
+				require.NoError(t, err)
+			}
 		})
 	}
 }

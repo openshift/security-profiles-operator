@@ -498,6 +498,32 @@ func (w *Webhook) objectMap() map[string]client.Object {
 	}
 }
 
+// MutatingWebhookConfigName is the name of the mutating webhook configuration
+// which the operator deploys.
+const MutatingWebhookConfigName = webhookConfigName
+
+// RecordingWebhook returns the recording webhook of the provided mutating
+// webhook configuration, or nil if it has none.
+func RecordingWebhook(cfg *admissionregv1.MutatingWebhookConfiguration) *admissionregv1.MutatingWebhook {
+	if cfg == nil {
+		return nil
+	}
+
+	for i := range cfg.Webhooks {
+		if cfg.Webhooks[i].Name == recording.name {
+			return &cfg.Webhooks[i]
+		}
+	}
+
+	return nil
+}
+
+// DefaultRecordingWebhook returns the recording webhook as the operator
+// deploys it without any user provided webhook options.
+func DefaultRecordingWebhook() *admissionregv1.MutatingWebhook {
+	return RecordingWebhook(getWebhookConfig(false))
+}
+
 // getWebhookConfig returns the webhooks in the order binding, recording, execMetadata and nodeDebuggingPodMetadata.
 func getWebhookConfig(execMetadataWebhookEnabled bool) *admissionregv1.MutatingWebhookConfiguration {
 	webhooks := []admissionregv1.MutatingWebhook{

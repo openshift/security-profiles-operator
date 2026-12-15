@@ -46,9 +46,14 @@ import (
 	"sigs.k8s.io/security-profiles-operator/internal/pkg/config"
 	"sigs.k8s.io/security-profiles-operator/internal/pkg/daemon/bpfrecorder"
 	"sigs.k8s.io/security-profiles-operator/internal/pkg/daemon/profilerecorder/profilerecorderfakes"
+	"sigs.k8s.io/security-profiles-operator/internal/pkg/manager/spod/bindata"
 )
 
 var errTest = errors.New("error")
+
+// testAnnotationValue is the recording annotation value of the container ctr
+// for the recording named profile, see authorizeRecordings.
+const testAnnotationValue = "profile_ctr_abc_1"
 
 func ptrTrue() *bool {
 	b := true
@@ -287,7 +292,7 @@ func TestReconcile(t *testing.T) {
 					Status: corev1.PodStatus{Phase: corev1.PodPending},
 					ObjectMeta: metav1.ObjectMeta{
 						Annotations: map[string]string{
-							config.SeccompProfileRecordBpfAnnotationKey: "profile",
+							config.SeccompProfileRecordBpfAnnotationKey + "ctr": testAnnotationValue,
 						},
 					},
 				}, nil)
@@ -306,7 +311,7 @@ func TestReconcile(t *testing.T) {
 				assert.Equal(t, recordingapi.ProfileRecorderBpf, pod.recorder)
 				assert.Len(t, pod.profiles, 1)
 				assert.Equal(t, recordingapi.ProfileRecordingKindSeccompProfile, pod.profiles[0].kind)
-				assert.Equal(t, "profile", pod.profiles[0].name)
+				assert.Equal(t, testAnnotationValue, pod.profiles[0].name)
 				// already tracking
 				_, retryErr := sut.Reconcile(t.Context(), testRequest)
 				assert.NoError(t, retryErr)
@@ -625,7 +630,7 @@ func TestReconcile(t *testing.T) {
 					Status: corev1.PodStatus{Phase: corev1.PodPending},
 					ObjectMeta: metav1.ObjectMeta{
 						Annotations: map[string]string{
-							config.SeccompProfileRecordBpfAnnotationKey: "profile-123",
+							config.SeccompProfileRecordBpfAnnotationKey + "ctr": testAnnotationValue,
 						},
 					},
 				}, nil)
@@ -644,7 +649,7 @@ func TestReconcile(t *testing.T) {
 					Status: corev1.PodStatus{Phase: corev1.PodPending},
 					ObjectMeta: metav1.ObjectMeta{
 						Annotations: map[string]string{
-							config.SeccompProfileRecordBpfAnnotationKey: "profile",
+							config.SeccompProfileRecordBpfAnnotationKey + "ctr": testAnnotationValue,
 						},
 					},
 				}, nil)
@@ -664,7 +669,7 @@ func TestReconcile(t *testing.T) {
 					Status: corev1.PodStatus{Phase: corev1.PodPending},
 					ObjectMeta: metav1.ObjectMeta{
 						Annotations: map[string]string{
-							config.SeccompProfileRecordBpfAnnotationKey: "profile",
+							config.SeccompProfileRecordBpfAnnotationKey + "ctr": testAnnotationValue,
 						},
 					},
 				}, nil)
@@ -680,7 +685,7 @@ func TestReconcile(t *testing.T) {
 					Status: corev1.PodStatus{Phase: corev1.PodPending},
 					ObjectMeta: metav1.ObjectMeta{
 						Annotations: map[string]string{
-							config.SeccompProfileRecordBpfAnnotationKey: "profile",
+							config.SeccompProfileRecordBpfAnnotationKey + "ctr": testAnnotationValue,
 						},
 					},
 				}, nil)
@@ -698,7 +703,7 @@ func TestReconcile(t *testing.T) {
 					Status: corev1.PodStatus{Phase: corev1.PodPending},
 					ObjectMeta: metav1.ObjectMeta{
 						Annotations: map[string]string{
-							config.SeccompProfileRecordBpfAnnotationKey: "profile",
+							config.SeccompProfileRecordBpfAnnotationKey + "ctr": testAnnotationValue,
 						},
 					},
 				}, nil)
@@ -717,7 +722,7 @@ func TestReconcile(t *testing.T) {
 					Status: corev1.PodStatus{Phase: corev1.PodPending},
 					ObjectMeta: metav1.ObjectMeta{
 						Annotations: map[string]string{
-							config.ApparmorProfileRecordBpfAnnotationKey: "profile",
+							config.ApparmorProfileRecordBpfAnnotationKey + "ctr": testAnnotationValue,
 						},
 					},
 				}, nil)
@@ -736,7 +741,7 @@ func TestReconcile(t *testing.T) {
 				assert.Equal(t, recordingapi.ProfileRecorderBpf, pod.recorder)
 				assert.Len(t, pod.profiles, 1)
 				assert.Equal(t, recordingapi.ProfileRecordingKindAppArmorProfile, pod.profiles[0].kind)
-				assert.Equal(t, "profile", pod.profiles[0].name)
+				assert.Equal(t, testAnnotationValue, pod.profiles[0].name)
 				// already tracking
 				_, retryErr := sut.Reconcile(t.Context(), testRequest)
 				assert.NoError(t, retryErr)
@@ -1035,7 +1040,7 @@ func TestReconcile(t *testing.T) {
 					Status: corev1.PodStatus{Phase: corev1.PodPending},
 					ObjectMeta: metav1.ObjectMeta{
 						Annotations: map[string]string{
-							config.ApparmorProfileRecordBpfAnnotationKey: "profile-123",
+							config.ApparmorProfileRecordBpfAnnotationKey + "ctr": testAnnotationValue,
 						},
 					},
 				}, nil)
@@ -1054,7 +1059,7 @@ func TestReconcile(t *testing.T) {
 					Status: corev1.PodStatus{Phase: corev1.PodPending},
 					ObjectMeta: metav1.ObjectMeta{
 						Annotations: map[string]string{
-							config.ApparmorProfileRecordBpfAnnotationKey: "profile",
+							config.ApparmorProfileRecordBpfAnnotationKey + "ctr": testAnnotationValue,
 						},
 					},
 				}, nil)
@@ -1074,7 +1079,7 @@ func TestReconcile(t *testing.T) {
 					Status: corev1.PodStatus{Phase: corev1.PodPending},
 					ObjectMeta: metav1.ObjectMeta{
 						Annotations: map[string]string{
-							config.ApparmorProfileRecordBpfAnnotationKey: "profile",
+							config.ApparmorProfileRecordBpfAnnotationKey + "ctr": testAnnotationValue,
 						},
 					},
 				}, nil)
@@ -1090,7 +1095,7 @@ func TestReconcile(t *testing.T) {
 					Status: corev1.PodStatus{Phase: corev1.PodPending},
 					ObjectMeta: metav1.ObjectMeta{
 						Annotations: map[string]string{
-							config.ApparmorProfileRecordBpfAnnotationKey: "profile",
+							config.ApparmorProfileRecordBpfAnnotationKey + "ctr": testAnnotationValue,
 						},
 					},
 				}, nil)
@@ -1108,7 +1113,7 @@ func TestReconcile(t *testing.T) {
 					Status: corev1.PodStatus{Phase: corev1.PodPending},
 					ObjectMeta: metav1.ObjectMeta{
 						Annotations: map[string]string{
-							config.ApparmorProfileRecordBpfAnnotationKey: "profile",
+							config.ApparmorProfileRecordBpfAnnotationKey + "ctr": testAnnotationValue,
 						},
 					},
 				}, nil)
@@ -1165,7 +1170,7 @@ func TestReconcile(t *testing.T) {
 					Status: corev1.PodStatus{Phase: corev1.PodPending},
 					ObjectMeta: metav1.ObjectMeta{
 						Annotations: map[string]string{
-							config.SeccompProfileRecordLogsAnnotationKey: "profile",
+							config.SeccompProfileRecordLogsAnnotationKey + "ctr": testAnnotationValue,
 						},
 					},
 				}, nil)
@@ -1180,7 +1185,7 @@ func TestReconcile(t *testing.T) {
 				assert.Equal(t, recordingapi.ProfileRecorderLogs, pod.recorder)
 				assert.Len(t, pod.profiles, 1)
 				assert.Equal(t, recordingapi.ProfileRecordingKindSeccompProfile, pod.profiles[0].kind)
-				assert.Equal(t, "profile", pod.profiles[0].name)
+				assert.Equal(t, testAnnotationValue, pod.profiles[0].name)
 				// already tracking
 				_, retryErr := sut.Reconcile(t.Context(), testRequest)
 				assert.NoError(t, retryErr)
@@ -1193,7 +1198,7 @@ func TestReconcile(t *testing.T) {
 					Status: corev1.PodStatus{Phase: corev1.PodPending},
 					ObjectMeta: metav1.ObjectMeta{
 						Annotations: map[string]string{
-							config.SelinuxProfileRecordLogsAnnotationKey: "profile",
+							config.SelinuxProfileRecordLogsAnnotationKey + "ctr": testAnnotationValue,
 						},
 					},
 				}, nil)
@@ -1208,7 +1213,7 @@ func TestReconcile(t *testing.T) {
 				assert.Equal(t, recordingapi.ProfileRecorderLogs, pod.recorder)
 				assert.Len(t, pod.profiles, 1)
 				assert.Equal(t, recordingapi.ProfileRecordingKindSelinuxProfile, pod.profiles[0].kind)
-				assert.Equal(t, "profile", pod.profiles[0].name)
+				assert.Equal(t, testAnnotationValue, pod.profiles[0].name)
 				// already tracking
 				_, retryErr := sut.Reconcile(t.Context(), testRequest)
 				assert.NoError(t, retryErr)
@@ -1783,6 +1788,7 @@ func TestReconcile(t *testing.T) {
 			log:    logr.Discard(),
 			record: record.NewFakeRecorder(10),
 		}
+		authorizeRecordings(mock)
 		tc.prepare(sut, mock)
 
 		_, err := sut.Reconcile(t.Context(), testRequest)
@@ -1914,4 +1920,37 @@ func TestIsPodWithTraceAnnotation(t *testing.T) {
 		res := sut.isPodWithTraceAnnotation(obj)
 		tc.assert(res)
 	}
+}
+
+// authorizeRecordings lets the recording webhook apply to every pod and
+// provides a recording named "profile" for each kind and recorder.
+func authorizeRecordings(mock *profilerecorderfakes.FakeImpl) {
+	mock.GetNamespaceReturns(&corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{
+			Labels: map[string]string{bindata.EnableRecordingLabel: "true"},
+		},
+	}, nil)
+
+	recordings := &recordingapi.ProfileRecordingList{}
+
+	for _, kr := range []struct {
+		kind     recordingapi.ProfileRecordingKind
+		recorder recordingapi.ProfileRecorder
+	}{
+		{recordingapi.ProfileRecordingKindSeccompProfile, recordingapi.ProfileRecorderBpf},
+		{recordingapi.ProfileRecordingKindAppArmorProfile, recordingapi.ProfileRecorderBpf},
+		{recordingapi.ProfileRecordingKindSeccompProfile, recordingapi.ProfileRecorderLogs},
+		{recordingapi.ProfileRecordingKindSelinuxProfile, recordingapi.ProfileRecorderLogs},
+	} {
+		recordings.Items = append(recordings.Items, recordingapi.ProfileRecording{
+			ObjectMeta: metav1.ObjectMeta{Name: "profile"},
+			Spec: recordingapi.ProfileRecordingSpec{
+				Kind:        kr.kind,
+				Recorder:    kr.recorder,
+				PodSelector: &metav1.LabelSelector{},
+			},
+		})
+	}
+
+	mock.ListRecordingsReturns(recordings, nil)
 }
