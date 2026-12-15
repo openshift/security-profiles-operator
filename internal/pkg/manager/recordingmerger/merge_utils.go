@@ -199,20 +199,26 @@ func getContainerID(prf client.Object) string {
 	return labels[profilerecordingapi.ProfileToContainerLabel]
 }
 
+// deletePartialProfiles deletes the partial profiles of the recording, only
+// the ones of the container if it is not empty.
 func deletePartialProfiles(
 	ctx context.Context,
 	cli client.Client,
 	prf client.Object,
 	recording *profilerecordingapi.ProfileRecording,
+	container string,
 ) error {
-	return cli.DeleteAllOf(
-		ctx,
-		prf,
-		client.MatchingLabels{
-			profilerecordingapi.ProfileToRecordingLabel:          recording.Name,
-			profilerecordingapi.ProfileToRecordingNamespaceLabel: recording.Namespace,
-			profilebase.ProfilePartialLabel:                      "true",
-		})
+	labels := client.MatchingLabels{
+		profilerecordingapi.ProfileToRecordingLabel:          recording.Name,
+		profilerecordingapi.ProfileToRecordingNamespaceLabel: recording.Namespace,
+		profilebase.ProfilePartialLabel:                      "true",
+	}
+
+	if container != "" {
+		labels[profilerecordingapi.ProfileToContainerLabel] = container
+	}
+
+	return cli.DeleteAllOf(ctx, prf, labels)
 }
 
 func newMergeableProfile(obj client.Object) (mergeableProfile, error) {

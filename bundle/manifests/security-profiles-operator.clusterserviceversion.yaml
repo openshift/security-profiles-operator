@@ -252,7 +252,7 @@ metadata:
     capabilities: Basic Install
     categories: Security
     containerImage: registry.k8s.io/security-profiles-operator/security-profiles-operator:v1.0.1
-    createdAt: "2026-08-26T08:14:08Z"
+    createdAt: "2026-12-15T07:58:26Z"
     olm.skipRange: '>=0.4.1 <1.0.1'
     operatorframework.io/cluster-monitoring: "true"
     operatorframework.io/os.linux: supported
@@ -652,12 +652,26 @@ spec:
         - apiGroups:
           - ""
           resources:
+          - namespaces
+          verbs:
+          - get
+        - apiGroups:
+          - ""
+          resources:
           - nodes
           - pods
           verbs:
           - get
           - list
           - watch
+        - apiGroups:
+          - admissionregistration.k8s.io
+          resourceNames:
+          - spo-mutating-webhook-configuration
+          resources:
+          - mutatingwebhookconfigurations
+          verbs:
+          - get
         - apiGroups:
           - authentication.k8s.io
           resources:

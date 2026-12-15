@@ -21,6 +21,7 @@ import (
 
 	"go.podman.io/common/pkg/seccomp"
 	"google.golang.org/grpc"
+	admissionregv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/record"
@@ -81,6 +82,11 @@ type impl interface {
 	) error
 	DialEnricher() (*grpc.ClientConn, error)
 	GetRecording(context.Context, client.Client, client.ObjectKey) (*profilerecordingapi.ProfileRecording, error)
+	ListRecordings(context.Context, client.Client, string) (*profilerecordingapi.ProfileRecordingList, error)
+	GetMutatingWebhookConfiguration(
+		context.Context, client.Client, string,
+	) (*admissionregv1.MutatingWebhookConfiguration, error)
+	GetNamespace(context.Context, client.Client, string) (*corev1.Namespace, error)
 	ApparmorForProfile(
 		context.Context,
 		bpfrecorderapi.BpfRecorderClient,
@@ -233,4 +239,40 @@ func (*defaultImpl) GetRecording(
 	err := cli.Get(ctx, key, &recording)
 
 	return &recording, err
+}
+
+func (*defaultImpl) ListRecordings(
+	ctx context.Context,
+	cli client.Client,
+	namespace string,
+) (*profilerecordingapi.ProfileRecordingList, error) {
+	recordings := &profilerecordingapi.ProfileRecordingList{}
+
+	err := cli.List(ctx, recordings, client.InNamespace(namespace))
+
+	return recordings, err
+}
+
+func (*defaultImpl) GetMutatingWebhookConfiguration(
+	ctx context.Context,
+	cli client.Client,
+	name string,
+) (*admissionregv1.MutatingWebhookConfiguration, error) {
+	cfg := &admissionregv1.MutatingWebhookConfiguration{}
+
+	err := cli.Get(ctx, client.ObjectKey{Name: name}, cfg)
+
+	return cfg, err
+}
+
+func (*defaultImpl) GetNamespace(
+	ctx context.Context,
+	cli client.Client,
+	name string,
+) (*corev1.Namespace, error) {
+	namespace := &corev1.Namespace{}
+
+	err := cli.Get(ctx, client.ObjectKey{Name: name}, namespace)
+
+	return namespace, err
 }
