@@ -92,6 +92,9 @@ func NewController() controller.Controller {
 type RecorderReconciler struct {
 	impl
 	client        client.Client
+	// uncachedClient reads the objects which the daemon does not watch, like
+	// the recording webhook configuration and the namespace of a pod.
+	uncachedClient client.Client
 	log           logr.Logger
 	record        record.EventRecorder
 	nodeAddresses []string
@@ -101,6 +104,8 @@ type RecorderReconciler struct {
 type profileToCollect struct {
 	kind profilerecordingapi.ProfileRecordingKind
 	name string
+	// container is the name of the container in the annotation key.
+	container string
 }
 
 type podToWatch struct {
@@ -159,6 +164,7 @@ func (r *RecorderReconciler) Setup(
 	}
 
 	r.client = r.ManagerGetClient(mgr)
+	r.uncachedClient = c
 	r.nodeAddresses = nodeAddresses
 	r.record = r.ManagerGetEventRecorderFor(mgr, name)
 
@@ -274,18 +280,33 @@ func (r *RecorderReconciler) Reconcile(ctx context.Context, req reconcile.Reques
 			profiles = logProfiles
 			recorder = profilerecordingapi.ProfileRecorderLogs
 		} else if len(bpfProfiles) > 0 {
-			if err := r.startBpfRecorder(ctx); err != nil {
-				logger.Error(err, "unable to start bpf recorder")
-
-				return reconcile.Result{}, err
-			}
-
 			profiles = bpfProfiles
 			recorder = profilerecordingapi.ProfileRecorderBpf
 		} else {
 			logger.Info("No log or bpf annotations found on pod")
 
 			return reconcile.Result{}, nil
+		}
+
+		// Authorize before anything with side effects: arming the node's BPF
+		// recorder must not be reachable from a pod annotation alone.
+		profiles, err = r.authorizedProfiles(ctx, pod, profiles, recorder)
+		if err != nil {
+			return reconcile.Result{}, fmt.Errorf("authorize recording annotations: %w", err)
+		}
+
+		if len(profiles) == 0 {
+			logger.Info("No profile recording requests the annotations on this pod")
+
+			return reconcile.Result{}, nil
+		}
+
+		if recorder == profilerecordingapi.ProfileRecorderBpf {
+			if err := r.startBpfRecorder(ctx); err != nil {
+				logger.Error(err, "unable to start bpf recorder")
+
+				return reconcile.Result{}, err
+			}
 		}
 
 		for _, prf := range profiles {
@@ -377,6 +398,13 @@ func (r *RecorderReconciler) stopBpfRecorder(ctx context.Context) error {
 	r.log.Info("Stopping BPF recorder on node")
 
 	return r.StopBpfRecorder(ctx, recorderClient)
+}
+
+// refuseForeignProfile reports that a recorded profile is not written because
+// a profile of the same name exists which the recording did not record.
+func (r *RecorderReconciler) refuseForeignProfile(profile client.Object, err error) {
+	r.log.Error(err, "Refusing to overwrite profile", "name", profile.GetName())
+	r.record.Event(profile, util.EventTypeWarning, reasonProfileCreationFailed, err.Error())
 }
 
 func (r *RecorderReconciler) collectProfile(
@@ -563,11 +591,28 @@ func (r *RecorderReconciler) collectLogSeccompProfile(
 
 	res, err := r.CreateOrUpdate(ctx, r.client, profile,
 		func() error {
+			if err := util.CheckRecordingOwner(
+				profile, parsedProfileName.profileName, profileNamespacedName.Namespace,
+			); err != nil {
+				return fmt.Errorf("check profile owner: %w", err)
+			}
+
 			profile.Spec = *profileSpec
 
 			return nil
 		},
 	)
+	if errors.Is(err, util.ErrProfileOwnedByOtherRecording) {
+		r.refuseForeignProfile(profile, err)
+
+		// Retrying cannot resolve the conflict, so drop the recorded data.
+		if err := r.ResetSyscalls(ctx, enricherClient, request); err != nil {
+			return fmt.Errorf("reset syscalls for profile %s: %w", profileID, err)
+		}
+
+		return nil
+	}
+
 	if err != nil {
 		r.log.Error(err, "Cannot create seccompprofile resource")
 		r.record.Event(profile, util.EventTypeWarning, reasonProfileCreationFailed, err.Error())
@@ -669,11 +714,28 @@ func (r *RecorderReconciler) collectLogSelinuxProfile(
 
 	res, err := r.CreateOrUpdate(ctx, r.client, profile,
 		func() error {
+			if err := util.CheckRecordingOwner(
+				profile, parsedProfileName.profileName, profileNamespacedName.Namespace,
+			); err != nil {
+				return fmt.Errorf("check profile owner: %w", err)
+			}
+
 			profile.Spec = selinuxProfileSpec
 
 			return nil
 		},
 	)
+	if errors.Is(err, util.ErrProfileOwnedByOtherRecording) {
+		r.refuseForeignProfile(profile, err)
+
+		// Retrying cannot resolve the conflict, so drop the recorded data.
+		if err := r.ResetAvcs(ctx, enricherClient, request); err != nil {
+			return fmt.Errorf("reset selinuxprofile for profile %s: %w", profileNamespacedName, err)
+		}
+
+		return nil
+	}
+
 	if err != nil {
 		r.log.Error(err, "Cannot create selinuxprofile resource")
 		r.record.Event(profile, util.EventTypeWarning, reasonProfileCreationFailed, err.Error())
@@ -876,11 +938,24 @@ func (r *RecorderReconciler) updateOrCreateSeccompResource(
 
 	res, err := r.CreateOrUpdate(ctx, r.client, profile,
 		func() error {
+			if err := util.CheckRecordingOwner(
+				profile, profileRecordingName, profileNamespace,
+			); err != nil {
+				return fmt.Errorf("check profile owner: %w", err)
+			}
+
 			profile.Spec = profileSpec
 
 			return nil
 		},
 	)
+	if errors.Is(err, util.ErrProfileOwnedByOtherRecording) {
+		// Retrying cannot resolve the conflict, so drop the recorded data.
+		r.refuseForeignProfile(profile, err)
+
+		return nil
+	}
+
 	if err != nil {
 		r.log.Error(err, "Cannot create profile resource")
 		r.record.Event(profile, util.EventTypeWarning, reasonProfileCreationFailed, err.Error())
@@ -1039,11 +1114,24 @@ func (r *RecorderReconciler) updateOrCreateApparmorResource(
 
 	res, err := r.CreateOrUpdate(ctx, r.client, profile,
 		func() error {
+			if err := util.CheckRecordingOwner(
+				profile, profileRecordingName, profileNamespace,
+			); err != nil {
+				return fmt.Errorf("check profile owner: %w", err)
+			}
+
 			profile.Spec = profileSpec
 
 			return nil
 		},
 	)
+	if errors.Is(err, util.ErrProfileOwnedByOtherRecording) {
+		// Retrying cannot resolve the conflict, so drop the recorded data.
+		r.refuseForeignProfile(profile, err)
+
+		return nil
+	}
+
 	if err != nil {
 		r.log.Error(err, "Cannot create profile resource")
 		r.record.Event(profile, util.EventTypeWarning, reasonProfileCreationFailed, err.Error())
@@ -1123,8 +1211,10 @@ func parseLogAnnotations(annotations map[string]string) (res []profileToCollect,
 		//nolint:gocritic
 		if strings.HasPrefix(key, config.SeccompProfileRecordLogsAnnotationKey) {
 			collectProfile.kind = profilerecordingapi.ProfileRecordingKindSeccompProfile
+			collectProfile.container = strings.TrimPrefix(key, config.SeccompProfileRecordLogsAnnotationKey)
 		} else if strings.HasPrefix(key, config.SelinuxProfileRecordLogsAnnotationKey) {
 			collectProfile.kind = profilerecordingapi.ProfileRecordingKindSelinuxProfile
+			collectProfile.container = strings.TrimPrefix(key, config.SelinuxProfileRecordLogsAnnotationKey)
 		} else {
 			continue
 		}
@@ -1153,8 +1243,10 @@ func parseBpfAnnotations(annotations map[string]string) (res []profileToCollect,
 		//nolint:gocritic
 		if strings.HasPrefix(key, config.SeccompProfileRecordBpfAnnotationKey) {
 			collectProfile.kind = profilerecordingapi.ProfileRecordingKindSeccompProfile
+			collectProfile.container = strings.TrimPrefix(key, config.SeccompProfileRecordBpfAnnotationKey)
 		} else if strings.HasPrefix(key, config.ApparmorProfileRecordBpfAnnotationKey) {
 			collectProfile.kind = profilerecordingapi.ProfileRecordingKindAppArmorProfile
+			collectProfile.container = strings.TrimPrefix(key, config.ApparmorProfileRecordBpfAnnotationKey)
 		} else {
 			continue
 		}
