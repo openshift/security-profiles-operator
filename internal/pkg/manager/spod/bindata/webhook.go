@@ -137,7 +137,7 @@ type webhook struct {
 
 var (
 	binding                  = webhook{0, "binding.spo.io", "/mutate-v1-pod-binding"}
-	recording                = webhook{1, "recording.spo.io", "/mutate-v1-pod-recording"}
+	recording                = webhook{1, RecordingWebhookName, "/mutate-v1-pod-recording"}
 	execMetadata             = webhook{2, "execmetadata.spo.io", "/mutate-v1-exec-metadata"}
 	nodeDebuggingPodMetadata = webhook{3, "nodedebuggingpod.spo.io", "/mutate-v1-exec-metadata"}
 )
@@ -502,6 +502,10 @@ func (w *Webhook) objectMap() map[string]client.Object {
 // which the operator deploys.
 const MutatingWebhookConfigName = webhookConfigName
 
+// RecordingWebhookName is the name of the recording webhook in the mutating
+// webhook configuration of the operator.
+const RecordingWebhookName = "recording.spo.io"
+
 // RecordingWebhook returns the recording webhook of the provided mutating
 // webhook configuration, or nil if it has none.
 func RecordingWebhook(cfg *admissionregv1.MutatingWebhookConfiguration) *admissionregv1.MutatingWebhook {
@@ -518,10 +522,21 @@ func RecordingWebhook(cfg *admissionregv1.MutatingWebhookConfiguration) *admissi
 	return nil
 }
 
-// DefaultRecordingWebhook returns the recording webhook as the operator
-// deploys it without any user provided webhook options.
-func DefaultRecordingWebhook() *admissionregv1.MutatingWebhook {
-	return RecordingWebhook(getWebhookConfig(false))
+// RecordingWebhookSelectors returns the namespace and the object selector of
+// the recording webhook which the operator deploys for the webhook options of
+// the SPOD. The operator does not deploy a static webhook configuration, so
+// the options do not apply to it and the default selectors are returned.
+func RecordingWebhookSelectors(
+	opts []spodapi.WebhookOptions, static bool,
+) (namespaceSelector, objectSelector *metav1.LabelSelector) {
+	cfg := getWebhookConfig(false).DeepCopy()
+	if !static {
+		applyWebhookOptions(cfg, opts)
+	}
+
+	hook := &cfg.Webhooks[recording.index]
+
+	return hook.NamespaceSelector, hook.ObjectSelector
 }
 
 // getWebhookConfig returns the webhooks in the order binding, recording, execMetadata and nodeDebuggingPodMetadata.
