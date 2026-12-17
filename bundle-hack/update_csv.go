@@ -204,32 +204,32 @@ func replaceImages(m map[string]interface{}) error {
 	defs := []imgDef{
 		{
 			EnvName:    "RELATED_IMAGE_OPERATOR",
-			KonfluxPS:  "quay.io/redhat-user-workloads/ocp-isc-tenant/security-profiles-operator-release@sha256:d6ca02e413968ea4710f7c4bd08a8a5efc09f5122e6d7c66b9112d07d6464190",
+			KonfluxPS:  "quay.io/redhat-user-workloads/ocp-isc-tenant/security-profiles-operator-release@sha256:4cbc168ccca5e5aa585d6b76d96b33d85fc5f7ee9da9e7f6e8e7b779fac45582",
 			RedHatBase: "registry.redhat.io/compliance/openshift-security-profiles-rhel8-operator",
 		},
 		{
 			EnvName:    "RELATED_IMAGE_SELINUXD",
-			KonfluxPS:  "quay.io/redhat-user-workloads/ocp-isc-tenant/openshift-selinuxd-rhel8-container-release@sha256:485959d5baab7e805bbe38192a19bcf62283c3de5055df55c7118cc915b761a1",
+			KonfluxPS:  "quay.io/redhat-user-workloads/ocp-isc-tenant/openshift-selinuxd-rhel8-container-release@sha256:56afd9dd3c90ca370f2423a7e67fb79f135d92fb67b85dc404351a0ffcbe1b93",
 			RedHatBase: "registry.redhat.io/compliance/openshift-selinuxd-rhel8",
 		},
 		{
 			EnvName:    "RELATED_IMAGE_SELINUXD_EL9",
-			KonfluxPS:  "quay.io/redhat-user-workloads/ocp-isc-tenant/openshift-selinuxd-rhel9-container-release@sha256:3c52f776cfe221030da1cd0a1bc09bd3256c6b783a1fa4bb32714f1ea4fe0fda",
+			KonfluxPS:  "quay.io/redhat-user-workloads/ocp-isc-tenant/openshift-selinuxd-rhel9-container-release@sha256:3eec4fa83d6efd6edd35a346be72d50e95d0382c8705d94be0f5c7d1aa9d9c2b",
 			RedHatBase: "registry.redhat.io/compliance/openshift-selinuxd-rhel9",
 		},
 		{
 			EnvName:    "RELATED_IMAGE_SELINUXD_EL10",
-			KonfluxPS:  "quay.io/redhat-user-workloads/ocp-isc-tenant/openshift-selinuxd-rhel10-container-release@sha256:97702ec50b4a67accd5b3de72d06d553ae714e542953cb4e9e0e979e388cc589",
+			KonfluxPS:  "quay.io/redhat-user-workloads/ocp-isc-tenant/openshift-selinuxd-rhel10-container-release@sha256:ebe1950b27b632e46bb7cefa9c9d6002c0aa5cfd9e47080186f6a82c36ff3d2e",
 			RedHatBase: "registry.redhat.io/compliance/openshift-selinuxd-rhel10",
 		},
 		{
 			EnvName:    "RELATED_IMAGE_SELINUXD_FEDORA",
-			KonfluxPS:  "quay.io/redhat-user-workloads/ocp-isc-tenant/openshift-selinuxd-rhel9-container-release@sha256:3c52f776cfe221030da1cd0a1bc09bd3256c6b783a1fa4bb32714f1ea4fe0fda",
+			KonfluxPS:  "quay.io/redhat-user-workloads/ocp-isc-tenant/openshift-selinuxd-rhel9-container-release@sha256:3eec4fa83d6efd6edd35a346be72d50e95d0382c8705d94be0f5c7d1aa9d9c2b",
 			RedHatBase: "registry.redhat.io/compliance/openshift-selinuxd-rhel9",
 		},
 		{
 			EnvName:    "RELATED_IMAGE_SELINUXD_EL8",
-			KonfluxPS:  "quay.io/redhat-user-workloads/ocp-isc-tenant/openshift-selinuxd-rhel8-container-release@sha256:485959d5baab7e805bbe38192a19bcf62283c3de5055df55c7118cc915b761a1",
+			KonfluxPS:  "quay.io/redhat-user-workloads/ocp-isc-tenant/openshift-selinuxd-rhel8-container-release@sha256:56afd9dd3c90ca370f2423a7e67fb79f135d92fb67b85dc404351a0ffcbe1b93",
 			RedHatBase: "registry.redhat.io/compliance/openshift-selinuxd-rhel8",
 		},
 		{
