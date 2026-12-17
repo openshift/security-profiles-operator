@@ -120,6 +120,8 @@ type EnableFeature string
 // CommonPrometheusFields are the options available to both the Prometheus server and agent.
 // +k8s:deepcopy-gen=true
 // +kubebuilder:validation:XValidation:rule="!has(self.shardingStrategy) || !has(self.shardingStrategy.mode) || self.shardingStrategy.mode != 'Topology' || !has(self.shardingStrategy.topology) || !has(self.shardingStrategy.topology.values) || self.shardingStrategy.topology.values.size() == 0 || (has(self.shards) ? self.shards : 1) >= self.shardingStrategy.topology.values.size()",message="shards must be greater than or equal to the number of topology values when sharding strategy mode is Topology"
+// +kubebuilder:validation:XValidation:rule="!has(self.remoteWrite) || !self.remoteWrite.exists(rw, has(rw.mode) && (rw.mode == 'Stateless' || rw.mode == 'StatelessST')) || (has(self.enableFeatures) && ('metadata-wal-records' in self.enableFeatures || 'type-and-unit-labels' in self.enableFeatures))",message="remoteWrite mode 'Stateless' or 'StatelessST' requires enabling 'metadata-wal-records' or 'type-and-unit-labels' in enableFeatures"
+// +kubebuilder:validation:XValidation:rule="!has(self.remoteWrite) || !self.remoteWrite.exists(rw, has(rw.mode) && rw.mode == 'StatelessST') || (has(self.enableFeatures) && 'st-storage' in self.enableFeatures)",message="remoteWrite mode 'StatelessST' requires enabling 'st-storage' in enableFeatures"
 type CommonPrometheusFields struct {
 	// podMetadata defines labels and annotations which are propagated to the Prometheus pods.
 	//
@@ -829,6 +831,15 @@ type CommonPrometheusFields struct {
 	// +optional
 	ScrapeClassicHistograms *bool `json:"scrapeClassicHistograms,omitempty"` // nolint:kubeapilinter
 
+	// extraScrapeMetrics defines whether to store additional time series for each scrape:
+	// `scrape_timeout_seconds`, `scrape_sample_limit` and `scrape_body_size_bytes`.
+	// These metrics help monitor how close targets are to their configured limits.
+	//
+	// It requires Prometheus >= v2.32.0.
+	//
+	// +optional
+	ExtraScrapeMetrics *bool `json:"extraScrapeMetrics,omitempty"` // nolint:kubeapilinter
+
 	// minReadySeconds defines the minimum number of seconds for which a newly created Pod should be ready
 	// without any of its container crashing for it to be considered available.
 	//
@@ -1155,6 +1166,7 @@ func (cpf *CommonPrometheusFields) WebRoutePrefix() string {
 // +kubebuilder:subresource:scale:specpath=.spec.shards,statuspath=.status.shards,selectorpath=.status.selector
 // +genclient:method=GetScale,verb=get,subresource=scale,result=k8s.io/api/autoscaling/v1.Scale
 // +genclient:method=UpdateScale,verb=update,subresource=scale,input=k8s.io/api/autoscaling/v1.Scale,result=k8s.io/api/autoscaling/v1.Scale
+// +metrics:conditions:path=.status.conditions,resourceType=prometheus
 
 // The `Prometheus` custom resource definition (CRD) defines a desired [Prometheus](https://prometheus.io/docs/prometheus) setup to run in a Kubernetes cluster. It allows to specify many options such as the number of replicas, persistent storage, and Alertmanagers where firing alerts should be sent and many more.
 //
@@ -1222,12 +1234,22 @@ type PrometheusSpec struct {
 
 	// retention defines how long to retain the Prometheus data.
 	//
-	// Default: "24h" if `spec.retention` and `spec.retentionSize` are empty.
+	// Default: "24h" if `spec.retention`, `spec.retentionSize` and
+	// `spec.retentionPercentage` are empty.
 	// +optional
 	Retention Duration `json:"retention,omitempty"`
 	// retentionSize defines the maximum number of bytes used by the Prometheus data.
 	// +optional
 	RetentionSize ByteSize `json:"retentionSize,omitempty"`
+	// retentionPercentage defines the maximum percentage of the data volume's
+	// capacity used by the Prometheus data.
+	//
+	// The value is a number between 0 and 100. If set to 0, percentage-based
+	// retention is disabled.
+	//
+	// It requires Prometheus >= v3.11.0 and is ignored by older versions.
+	// +optional
+	RetentionPercentage *resource.Quantity `json:"retentionPercentage,omitempty"`
 
 	// shardRetentionPolicy defines the retention policy for the Prometheus shards.
 	//
@@ -1240,9 +1262,9 @@ type PrometheusSpec struct {
 	//
 	// When `spec.thanos.objectStorageConfig` or `spec.thanos.objectStorageConfigFile` are defined, the operator's
 	// default handling depends on the Prometheus and Thanos sidecar versions:
-	//   - With Prometheus < v3.9.0 or a Thanos sidecar < v0.41.0, block compaction is disabled to avoid race
+	//   - With Prometheus < v3.9.0 or a Thanos sidecar < v0.42.0, block compaction is disabled to avoid race
 	//     conditions during block uploads (as the Thanos documentation recommends).
-	//   - With Prometheus >= v3.9.0 and a Thanos sidecar >= v0.41.0, local compaction is kept enabled and coordinated
+	//   - With Prometheus >= v3.9.0 and a Thanos sidecar >= v0.42.0, local compaction is kept enabled and coordinated
 	//     with the sidecar through the shipper meta file (`--storage.tsdb.delay-compact-file.path`), so blocks are only
 	//     compacted after they have been uploaded.
 	// Setting this field to true always disables local compaction regardless of the versions.
@@ -1268,6 +1290,19 @@ type PrometheusSpec struct {
 	// namespace only.
 	// +optional
 	RuleNamespaceSelector *metav1.LabelSelector `json:"ruleNamespaceSelector,omitempty"`
+
+	// ruleConfigMapsMinimumCount defines the minimum number of rule ConfigMap volumes
+	// mounted in each Prometheus Pod. Unused volumes reference ConfigMaps that do
+	// not exist and are mounted with optional: true.
+	// Reserving volumes avoids a Pod rollout when the number of generated rule
+	// ConfigMaps changes within this minimum. ConfigMaps that are no longer needed
+	// are still deleted.
+	// All generated rule ConfigMaps are mounted even if their count exceeds this
+	// value. Changing the number of mounted volumes triggers a Pod rollout.
+	// Defaults to 3. Set to 0 to mount only the generated rule ConfigMaps.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	RuleConfigMapsMinimumCount *int32 `json:"ruleConfigMapsMinimumCount,omitempty"`
 
 	// query defines the configuration of the Prometheus query service.
 	// +optional
@@ -1738,6 +1773,8 @@ type ThanosSpec struct {
 
 // RemoteWriteSpec defines the configuration to write samples from Prometheus
 // to a remote endpoint.
+// +kubebuilder:validation:XValidation:rule="!has(self.mode) || self.mode == 'None' || (has(self.messageVersion) && self.messageVersion == 'V2.0')",message="mode 'Stateless' or 'StatelessST' requires messageVersion to be 'V2.0'"
+// +kubebuilder:validation:XValidation:rule="!has(self.mode) || self.mode == 'None' || !has(self.sendNativeHistograms) || self.sendNativeHistograms",message="sendNativeHistograms cannot be false when mode is 'Stateless' or 'StatelessST'"
 // +k8s:openapi-gen=true
 type RemoteWriteSpec struct {
 	// url defines the URL of the endpoint to send samples to.
@@ -1769,6 +1806,24 @@ type RemoteWriteSpec struct {
 	//
 	// +optional
 	MessageVersion *RemoteWriteMessageVersion `json:"messageVersion,omitempty"`
+
+	// mode defines the optional Remote Write 2.0 mode to use when writing to the endpoint.
+	//
+	// `None` corresponds to `none` (default baseline Remote Write 2.0 behavior).
+	// `Stateless` corresponds to `stateless` and requires enabling `metadata-wal-records`
+	// or `type-and-unit-labels` via `spec.enableFeatures`.
+	// `StatelessST` corresponds to `stateless-st` and additionally requires enabling
+	// `st-storage` via `spec.enableFeatures`.
+	//
+	// Setting `Stateless` or `StatelessST` requires `messageVersion` to be `V2.0`
+	// and cannot be combined with `sendNativeHistograms: false`.
+	//
+	// See https://prometheus.io/docs/specs/prw/remote_write_spec_2_0/#modes for details.
+	//
+	// It requires Prometheus >= v3.17.0. Currently not supported by Thanos.
+	//
+	// +optional
+	Mode *RemoteWriteMode `json:"mode,omitempty"`
 
 	// sendExemplars enables sending of exemplars over remote write. Note that
 	// exemplar-storage itself must be enabled using the `spec.enableFeatures`
@@ -1808,13 +1863,13 @@ type RemoteWriteSpec struct {
 	//
 	// It requires Prometheus >= v2.27.0 or Thanos >= v0.24.0.
 	//
-	// Cannot be set at the same time as `sigv4`, `authorization`, `basicAuth`, or `azureAd`.
+	// Cannot be set at the same time as `sigv4`, `authorization`, `basicAuth`, `azureAd`, or `googleIAM`.
 	// +optional
 	OAuth2 *OAuth2 `json:"oauth2,omitempty"`
 
 	// basicAuth configuration for the URL.
 	//
-	// Cannot be set at the same time as `sigv4`, `authorization`, `oauth2`, or `azureAd`.
+	// Cannot be set at the same time as `sigv4`, `authorization`, `oauth2`, `azureAd`, or `googleIAM`.
 	//
 	// +optional
 	BasicAuth *BasicAuth `json:"basicAuth,omitempty"`
@@ -1829,7 +1884,7 @@ type RemoteWriteSpec struct {
 	//
 	// It requires Prometheus >= v2.26.0 or Thanos >= v0.24.0.
 	//
-	// Cannot be set at the same time as `sigv4`, `basicAuth`, `oauth2`, or `azureAd`.
+	// Cannot be set at the same time as `sigv4`, `basicAuth`, `oauth2`, `azureAd`, or `googleIAM`.
 	//
 	// +optional
 	Authorization *Authorization `json:"authorization,omitempty"`
@@ -1838,7 +1893,7 @@ type RemoteWriteSpec struct {
 	//
 	// It requires Prometheus >= v2.26.0 or Thanos >= v0.24.0.
 	//
-	// Cannot be set at the same time as `authorization`, `basicAuth`, `oauth2`, or `azureAd`.
+	// Cannot be set at the same time as `authorization`, `basicAuth`, `oauth2`, `azureAd`, or `googleIAM`.
 	//
 	// +optional
 	Sigv4 *Sigv4 `json:"sigv4,omitempty"`
@@ -1847,10 +1902,19 @@ type RemoteWriteSpec struct {
 	//
 	// It requires Prometheus >= v2.45.0 or Thanos >= v0.31.0.
 	//
-	// Cannot be set at the same time as `authorization`, `basicAuth`, `oauth2`, or `sigv4`.
+	// Cannot be set at the same time as `authorization`, `basicAuth`, `oauth2`, `sigv4`, or `googleIAM`.
 	//
 	// +optional
 	AzureAD *AzureAD `json:"azureAd,omitempty"`
+
+	// googleIAM defines Google Cloud IAM authentication for the URL.
+	//
+	// It requires Prometheus >= v2.55.0 or Thanos >= v0.37.0.
+	//
+	// Cannot be set at the same time as `authorization`, `basicAuth`, `oauth2`, `sigv4`, or `azureAd`.
+	//
+	// +optional
+	GoogleIAM *GoogleIAM `json:"googleIAM,omitempty"`
 
 	// bearerToken is deprecated: this will be removed in a future release.
 	// *Warning: this field shouldn't be used because the token value appears
@@ -1919,21 +1983,42 @@ const (
 	RemoteWriteMessageVersion2_0 = RemoteWriteMessageVersion("V2.0")
 )
 
+// +kubebuilder:validation:Enum=None;Stateless;StatelessST
+type RemoteWriteMode string
+
+const (
+	// RemoteWriteModeNone is the default baseline Remote Write 2.0 mode.
+	RemoteWriteModeNone RemoteWriteMode = "None"
+	// RemoteWriteModeStateless enables the stateless Remote Write 2.0 mode.
+	RemoteWriteModeStateless RemoteWriteMode = "Stateless"
+	// RemoteWriteModeStatelessST enables the stateless-st Remote Write 2.0 mode.
+	RemoteWriteModeStatelessST RemoteWriteMode = "StatelessST"
+)
+
 // QueueConfig allows the tuning of remote write's queue_config parameters.
 // This object is referenced in the RemoteWriteSpec object.
+// +kubebuilder:validation:XValidation:rule="has(self.minShards) ? self.minShards <= (has(self.maxShards) && self.maxShards != 0 ? self.maxShards : 50) : true",message="minShards must be less than or equal to maxShards (50 if unset or zero)"
 // +k8s:openapi-gen=true
 type QueueConfig struct {
 	// capacity defines the number of samples to buffer per shard before we start
 	// dropping them.
+	// +kubebuilder:validation:Minimum=0
 	// +optional
 	Capacity int `json:"capacity,omitempty"`
 	// minShards defines the minimum number of shards, i.e. amount of concurrency.
+	//
+	// If unset or zero, the operator assumes 1.
+	// +kubebuilder:validation:Minimum=0
 	// +optional
 	MinShards int `json:"minShards,omitempty"`
 	// maxShards defines the maximum number of shards, i.e. amount of concurrency.
+	//
+	// If unset or zero, the operator assumes 50.
+	// +kubebuilder:validation:Minimum=0
 	// +optional
 	MaxShards int `json:"maxShards,omitempty"`
 	// maxSamplesPerSend defines the maximum number of samples per send.
+	// +kubebuilder:validation:Minimum=0
 	// +optional
 	MaxSamplesPerSend int `json:"maxSamplesPerSend,omitempty"`
 	// batchSendDeadline defines the maximum time a sample will wait in buffer.
@@ -1943,9 +2028,13 @@ type QueueConfig struct {
 	// +optional
 	MaxRetries int `json:"maxRetries,omitempty"`
 	// minBackoff defines the initial retry delay. Gets doubled for every retry.
+	//
+	// If unset, the operator assumes 30ms.
 	// +optional
 	MinBackoff *Duration `json:"minBackoff,omitempty"`
 	// maxBackoff defines the maximum retry delay.
+	//
+	// If unset, the operator assumes 5s.
 	// +optional
 	MaxBackoff *Duration `json:"maxBackoff,omitempty"`
 	// retryOnRateLimit defines the retry upon receiving a 429 status code from the remote-write storage.
@@ -1959,6 +2048,17 @@ type QueueConfig struct {
 	//
 	// +optional
 	SampleAgeLimit *Duration `json:"sampleAgeLimit,omitempty"`
+	// shardByLabels defines an optional list of label names used to assign
+	// series to shards instead of hashing by internal series reference ID.
+	// Series sharing the same values for these labels are grouped together,
+	// improving batch locality and Remote Write 2.0 symbol-table deduplication.
+	//
+	// It requires Prometheus >= v3.17.0. Currently not supported by Thanos.
+	//
+	// +kubebuilder:validation:items:MinLength=1
+	// +listType=set
+	// +optional
+	ShardByLabels []LabelName `json:"shardByLabels,omitempty"`
 }
 
 // Sigv4 defines AWS's Signature Verification 4 signing process to
@@ -1984,7 +2084,7 @@ type Sigv4 struct {
 	// +optional
 	RoleArn string `json:"roleArn,omitempty"`
 	// externalId defines the external ID used when assuming an AWS role. Can only be used with roleArn.
-	// It requires Prometheus >= v3.11.0 or Alertmanager >= v0.33.0. Currently not supported by Thanos.
+	// It requires Prometheus >= v3.11.0 or Alertmanager >= v0.34.0. Currently not supported by Thanos.
 	//
 	// +kubebuilder:validation:MinLength=1
 	// +optional
@@ -1994,6 +2094,15 @@ type Sigv4 struct {
 	//
 	// +optional
 	UseFIPSSTSEndpoint *bool `json:"useFIPSSTSEndpoint,omitempty"` // nolint:kubeapilinter
+	// serviceName defines the name of the AWS service to sign requests for.
+	// If not specified, the default value is `aps` for Amazon Managed Service
+	// for Prometheus (AMP) or `s3` for S3-compatible remote write.
+	// It requires Prometheus >= v3.5.0 or Thanos >= v0.40.0.
+	// It is currently not supported by Alertmanager.
+	//
+	// +kubebuilder:validation:MinLength=1
+	// +optional
+	ServiceName string `json:"serviceName,omitempty"`
 }
 
 // AzureAD defines the configuration for remote write's azuread parameters.
@@ -2082,6 +2191,21 @@ type AzureWorkloadIdentity struct {
 	// +kubebuilder:validation:MinLength=1
 	// +required
 	TenantID string `json:"tenantId"`
+}
+
+// GoogleIAM defines Google Cloud IAM authentication for remote write.
+// +k8s:openapi-gen=true
+type GoogleIAM struct {
+	// credentials defines a key of a Secret in the namespace that contains the
+	// Google Cloud service account credentials JSON with monitoring write
+	// permissions.
+	//
+	// If omitted, Prometheus uses Application Default Credentials (for example,
+	// Workload Identity Federation or the GOOGLE_APPLICATION_CREDENTIALS
+	// environment variable).
+	//
+	// +optional
+	Credentials *v1.SecretKeySelector `json:"credentials,omitempty"`
 }
 
 // RemoteReadSpec defines the configuration for Prometheus to read back samples
@@ -2212,7 +2336,7 @@ type RelabelConfig struct {
 
 	// regex defines the regular expression against which the extracted value is matched.
 	// +optional
-	Regex string `json:"regex,omitempty"`
+	Regex *string `json:"regex,omitempty"`
 
 	// modulus to take of the hash of the source label values.
 	//
