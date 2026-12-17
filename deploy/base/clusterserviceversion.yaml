@@ -90,5 +90,5 @@ spec:
   provider:
     name: Kubernetes SIGs
     url: https://github.com/kubernetes-sigs
-  replaces: security-profiles-operator.v1.0.0
+  replaces: security-profiles-operator.v1.0.1
   version: 0.0.0
