@@ -204,7 +204,7 @@ func replaceImages(m map[string]interface{}) error {
 	defs := []imgDef{
 		{
 			EnvName:    "RELATED_IMAGE_OPERATOR",
-			KonfluxPS:  "quay.io/redhat-user-workloads/ocp-isc-tenant/security-profiles-operator-release@sha256:4cbc168ccca5e5aa585d6b76d96b33d85fc5f7ee9da9e7f6e8e7b779fac45582",
+			KonfluxPS:  "quay.io/redhat-user-workloads/ocp-isc-tenant/security-profiles-operator-release@sha256:c1882154cb805ceae6ba0c89dc2ed03b15a9021d10cd07fc685c3fbc10ff8519",
 			RedHatBase: "registry.redhat.io/compliance/openshift-security-profiles-rhel8-operator",
 		},
 		{
