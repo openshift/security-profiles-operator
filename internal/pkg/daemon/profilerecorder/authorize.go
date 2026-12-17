@@ -22,14 +22,16 @@ import (
 	"slices"
 	"strings"
 
-	admissionregv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/validate/content"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8slabels "k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/utils/ptr"
 
 	profilerecordingapi "sigs.k8s.io/security-profiles-operator/api/profilerecording/v1"
+	"sigs.k8s.io/security-profiles-operator/internal/pkg/config"
 	"sigs.k8s.io/security-profiles-operator/internal/pkg/manager/spod/bindata"
 	"sigs.k8s.io/security-profiles-operator/internal/pkg/util"
 )
@@ -124,24 +126,23 @@ func (r *RecorderReconciler) authorizedProfiles(
 			continue
 		}
 
-		// Recorded profiles are labelled with the recording name, so a name
-		// which is no valid label value cannot be recorded. Rejecting it here
-		// keeps the BPF recorder from being armed for a pod which it would
-		// never be stopped for.
-		if errs := validation.IsDNS1123Label(parsed.profileName); len(errs) > 0 {
-			r.log.Info(
-				"Ignoring recording annotation of a recording whose name is no DNS label",
-				"pod", pod.Name, "namespace", pod.Namespace,
-				"recording", parsed.profileName,
-			)
-			r.record.Event(pod, util.EventTypeWarning, reasonAnnotationParsing,
-				"ignoring recording annotation, the name of recording "+parsed.profileName+
-					" is no DNS label: "+strings.Join(errs, ", "))
-
-			continue
-		}
-
 		if recordingAuthorizes(r, recordings, podLabels, parsed, profile.kind, recorder) {
+			// The recorded profiles are named after the recording and
+			// labelled with its name, so a name which cannot name them
+			// cannot be recorded. Rejecting it here keeps the BPF recorder
+			// from being armed for a pod which it would never be stopped for.
+			if err := validateRecordingName(profile.kind, parsed.profileName); err != nil {
+				r.log.Info(
+					"Ignoring recording annotation of a recording with an invalid name",
+					"pod", pod.Name, "namespace", pod.Namespace,
+					"recording", parsed.profileName, "error", err.Error(),
+				)
+				r.record.Event(pod, util.EventTypeWarning, reasonAnnotationParsing,
+					"ignoring recording annotation: "+err.Error())
+
+				continue
+			}
+
 			authorized = append(authorized, profile)
 
 			continue
@@ -207,36 +208,29 @@ func recordingAuthorizes(
 	return false
 }
 
+// recordingSelectors are the selectors of the recording webhook.
+type recordingSelectors struct {
+	namespace k8slabels.Selector
+	object    k8slabels.Selector
+}
+
 // recordingEnabled reports whether the recording webhook applies to the pod:
-// its object selector matches the pod and its namespace selector matches the
-// namespace of the pod. Only then the recording annotations of the pod come
-// from the webhook and not from the pod author.
+// its namespace selector has to select the namespace of the pod, by default
+// the namespaces labelled with bindata.EnableRecordingLabel, and its object
+// selector the pod. Only then the recording annotations of the pod come from
+// the webhook and not from the pod author.
 func (r *RecorderReconciler) recordingEnabled(ctx context.Context, pod *corev1.Pod) (bool, error) {
-	hook, err := r.recordingWebhook(ctx)
+	selectors, err := r.recordingWebhookSelectors(ctx)
 	if err != nil {
 		return false, err
 	}
 
-	if hook == nil {
+	if !selectors.object.Matches(k8slabels.Set(pod.GetLabels())) {
 		return false, nil
-	}
-
-	objectSelector, err := webhookSelector(hook.ObjectSelector)
-	if err != nil {
-		return false, fmt.Errorf("object selector of the recording webhook: %w", err)
-	}
-
-	if !objectSelector.Matches(k8slabels.Set(pod.GetLabels())) {
-		return false, nil
-	}
-
-	namespaceSelector, err := webhookSelector(hook.NamespaceSelector)
-	if err != nil {
-		return false, fmt.Errorf("namespace selector of the recording webhook: %w", err)
 	}
 
 	// Like for the webhook, no selector selects every namespace.
-	if namespaceSelector.Empty() {
+	if selectors.namespace.Empty() {
 		return true, nil
 	}
 
@@ -253,47 +247,112 @@ func (r *RecorderReconciler) recordingEnabled(ctx context.Context, pod *corev1.P
 		return false, nil
 	}
 
-	return namespaceSelector.Matches(k8slabels.Set(namespace.GetLabels())), nil
+	return selectors.namespace.Matches(k8slabels.Set(namespace.GetLabels())), nil
 }
 
-// recordingWebhook returns the recording webhook which is deployed, or nil if
-// the deployed configuration has none. If the configuration does not exist or
-// the daemon may not read it, like when it is managed outside of the operator
-// under another name, it is the one which the operator deploys. Other errors
-// are returned, so that a transient failure gets retried.
-func (r *RecorderReconciler) recordingWebhook(ctx context.Context) (*admissionregv1.MutatingWebhook, error) {
+// recordingWebhookSelectors returns the selectors of the recording webhook
+// which is deployed. If its configuration does not exist or the daemon may not
+// read it, they are the ones which the operator deploys for the SPOD. Other
+// errors are returned, so that a transient failure gets retried instead of
+// using selectors which may not be the deployed ones.
+func (r *RecorderReconciler) recordingWebhookSelectors(ctx context.Context) (*recordingSelectors, error) {
 	cfg, err := r.GetMutatingWebhookConfiguration(
 		ctx, r.uncachedClient, bindata.MutatingWebhookConfigName,
 	)
-
-	switch {
-	case err == nil && cfg != nil:
+	if err == nil && cfg != nil {
 		hook := bindata.RecordingWebhook(cfg)
 		if hook == nil {
+			// The pod authors set the recording annotations of all pods.
 			r.log.Info(
 				"No recording webhook configured, ignoring all recording annotations",
 				"webhookConfiguration", bindata.MutatingWebhookConfigName,
 			)
+
+			return &recordingSelectors{namespace: k8slabels.Nothing(), object: k8slabels.Nothing()}, nil
 		}
 
-		return hook, nil
+		return &recordingSelectors{
+			namespace: r.webhookSelector(hook.NamespaceSelector, "namespace"),
+			object:    r.webhookSelector(hook.ObjectSelector, "object"),
+		}, nil
+	}
 
-	case err == nil, kerrors.IsNotFound(err), kerrors.IsForbidden(err):
-		return bindata.DefaultRecordingWebhook(), nil
-
-	default:
+	if err != nil && !kerrors.IsNotFound(err) && !kerrors.IsForbidden(err) {
 		return nil, fmt.Errorf(
 			"get mutating webhook configuration %s: %w", bindata.MutatingWebhookConfigName, err,
 		)
 	}
-}
 
-// webhookSelector converts the selector of a webhook. Unlike for
-// metav1.LabelSelectorAsSelector, a missing selector selects everything.
-func webhookSelector(selector *metav1.LabelSelector) (k8slabels.Selector, error) {
-	if selector == nil {
-		return k8slabels.Everything(), nil
+	logger := r.log
+	if kerrors.IsNotFound(err) {
+		logger = logger.V(config.VerboseLevel)
 	}
 
-	return metav1.LabelSelectorAsSelector(selector)
+	logger.Info(
+		"Cannot read the recording webhook, using the one configured by the SPOD",
+		"webhookConfiguration", bindata.MutatingWebhookConfigName, "error", fmt.Sprint(err),
+	)
+
+	spod, err := r.getSPOD(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("get SPOD config: %w", err)
+	}
+
+	namespaceSelector, objectSelector := bindata.RecordingWebhookSelectors(
+		spod.Spec.Webhook.Options, ptr.Deref(spod.Spec.Webhook.StaticConfig, false),
+	)
+
+	return &recordingSelectors{
+		namespace: r.webhookSelector(namespaceSelector, "namespace"),
+		object:    r.webhookSelector(objectSelector, "object"),
+	}, nil
+}
+
+// webhookSelector converts a selector of the recording webhook. Unlike for
+// metav1.LabelSelectorAsSelector, a missing selector selects everything.
+func (r *RecorderReconciler) webhookSelector(selector *metav1.LabelSelector, kind string) k8slabels.Selector {
+	if selector == nil {
+		return k8slabels.Everything()
+	}
+
+	converted, err := metav1.LabelSelectorAsSelector(selector)
+	if err != nil {
+		// The API server rejects a webhook with it as well, so the webhook
+		// applies to nothing.
+		r.log.Error(err, "Invalid selector of the recording webhook", "selector", kind)
+
+		return k8slabels.Nothing()
+	}
+
+	return converted
+}
+
+// validateRecordingName returns errNameNotValid if the profiles of the kind
+// cannot be named after the recording. The recorded profiles are cluster
+// scoped objects, whose names have to be DNS subdomains, and SELinux profile
+// names cannot contain dots, which separate the namespaces of a CIL policy,
+// and have to start with a letter like CIL block names. The recording name
+// is the value of a label of the profiles as well.
+func validateRecordingName(kind profilerecordingapi.ProfileRecordingKind, name string) error {
+	validate := validation.IsDNS1123Subdomain
+	if kind == profilerecordingapi.ProfileRecordingKindSelinuxProfile {
+		validate = validateSelinuxRecordingName
+	}
+
+	if errs := append(validate(name), content.IsLabelValue(name)...); len(errs) > 0 {
+		return fmt.Errorf("%w: %s", errNameNotValid, strings.Join(errs, ", "))
+	}
+
+	return nil
+}
+
+// validateSelinuxRecordingName validates the name of a SelinuxProfile
+// recording like the SelinuxProfile names have to be.
+func validateSelinuxRecordingName(name string) []string {
+	errs := validation.IsDNS1123Label(name)
+	if name != "" && (name[0] < 'a' || name[0] > 'z') {
+		errs = append(errs, "must start with a lowercase letter")
+	}
+
+	return errs
 }

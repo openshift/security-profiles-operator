@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/go-logr/logr"
@@ -31,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/tools/record"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	profilerecordingapi "sigs.k8s.io/security-profiles-operator/api/profilerecording/v1"
@@ -552,5 +554,36 @@ func TestHandle(t *testing.T) {
 		recorder := podSeccompRecorder{impl: mock, log: logr.Discard(), record: utils.NewSafeRecorder(nil)}
 		resp := recorder.Handle(t.Context(), tc.request)
 		tc.assert(resp)
+	}
+}
+
+// Recording names are DNS subdomains, which are valid label values on the
+// recorded profiles, like web.frontend, unless they are longer than 63
+// characters.
+func TestWarnEventIfNameTooLong(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		warn bool
+	}{
+		{name: "recording"},
+		{name: "web.frontend"},
+		{name: strings.Repeat("a", 63)},
+		{name: strings.Repeat("a", 64), warn: true},
+	} {
+		events := record.NewFakeRecorder(1)
+		recorder := podSeccompRecorder{log: logr.Discard(), record: utils.NewSafeRecorder(events)}
+
+		recorder.warnEventIfNameTooLong(&profilerecordingapi.ProfileRecording{
+			ObjectMeta: metav1.ObjectMeta{Name: tc.name},
+		})
+
+		if tc.warn {
+			require.Len(t, events.Events, 1, tc.name)
+			require.Contains(t, <-events.Events, "NameNotLabelValue", tc.name)
+		} else {
+			require.Empty(t, events.Events, tc.name)
+		}
 	}
 }

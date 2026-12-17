@@ -27,9 +27,9 @@ import (
 	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/validate/content"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/tools/record"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -422,20 +422,21 @@ func (p *podSeccompRecorder) warnEventIfContainerPrivileged(
 		"Container %s in pod %s is privileged, cannot use log-based profile recording", ctr.Name, pod.Name)
 }
 
-// warnEventIfNameTooLong warns the user if the name of the profile recording is too long or otherwise does
-// not conform to the Kubernetes naming conventions for labels.
+// warnEventIfNameTooLong warns the user if the name of the profile recording
+// cannot be used as the value of the recording label on the recorded
+// profiles, which is the case for names longer than 63 characters.
 func (p *podSeccompRecorder) warnEventIfNameTooLong(
 	profileRecording *profilerecordingapi.ProfileRecording,
 ) {
-	errs := validation.IsDNS1123Label(profileRecording.Name)
+	errs := content.IsLabelValue(profileRecording.Name)
 	if len(errs) == 0 {
 		return
 	}
 
 	p.record.Eventf(profileRecording,
 		corev1.EventTypeWarning,
-		"NameNotDNSLabel",
-		"The recording name %s is not a DNS1123 label and can't be used as a label: %s",
+		"NameNotLabelValue",
+		"The recording name %s can't be used as a label value on the recorded profiles: %s",
 		profileRecording.Name,
 		strings.Join(errs, ","))
 }

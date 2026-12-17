@@ -1925,6 +1925,9 @@ func TestIsPodWithTraceAnnotation(t *testing.T) {
 // authorizeRecordings lets the recording webhook apply to every pod and
 // provides a recording named "profile" for each kind and recorder.
 func authorizeRecordings(mock *profilerecorderfakes.FakeImpl) {
+	// The deployed recording webhook selects the labelled namespaces, so
+	// that authorizing the annotations does not read the SPOD.
+	mock.GetMutatingWebhookConfigurationReturns(recordingWebhookConfig(requireRecordingLabel(), nil), nil)
 	mock.GetNamespaceReturns(&corev1.Namespace{
 		ObjectMeta: metav1.ObjectMeta{
 			Labels: map[string]string{bindata.EnableRecordingLabel: "true"},

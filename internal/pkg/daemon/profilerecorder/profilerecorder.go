@@ -38,7 +38,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/tools/record"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -79,7 +78,7 @@ const (
 )
 
 var errNameNotValid = errors.New(
-	"recording name is not valid DNS1123 subdomain, check profileRecording events")
+	"recording name cannot name the recorded profiles, check profileRecording events")
 var errRecordedProfileNotFound = errors.New("recorded profile not found")
 
 // NewController returns a new empty controller instance.
@@ -91,14 +90,14 @@ func NewController() controller.Controller {
 
 type RecorderReconciler struct {
 	impl
-	client        client.Client
+	client client.Client
 	// uncachedClient reads the objects which the daemon does not watch, like
 	// the recording webhook configuration and the namespace of a pod.
 	uncachedClient client.Client
-	log           logr.Logger
-	record        record.EventRecorder
-	nodeAddresses []string
-	podsToWatch   sync.Map
+	log            logr.Logger
+	record         record.EventRecorder
+	nodeAddresses  []string
+	podsToWatch    sync.Map
 }
 
 type profileToCollect struct {
@@ -523,6 +522,7 @@ func (r *RecorderReconciler) collectLogSeccompProfile(
 	labels, err := profileLabels(
 		ctx,
 		r,
+		profilerecordingapi.ProfileRecordingKindSeccompProfile,
 		parsedProfileName.profileName,
 		parsedProfileName.cntName,
 		profileNamespacedName.Namespace)
@@ -641,6 +641,7 @@ func (r *RecorderReconciler) collectLogSelinuxProfile(
 	labels, err := profileLabels(
 		ctx,
 		r,
+		profilerecordingapi.ProfileRecordingKindSelinuxProfile,
 		parsedProfileName.profileName,
 		parsedProfileName.cntName,
 		profileNamespacedName.Namespace)
@@ -800,6 +801,7 @@ func (r *RecorderReconciler) collectBpfProfiles(
 		labels, err := profileLabels(
 			ctx,
 			r,
+			ptc.kind,
 			parsedProfileName.profileName,
 			parsedProfileName.cntName,
 			profileNamespacedName.Namespace)
@@ -1413,11 +1415,13 @@ func profilePartial(
 }
 
 func profileLabels(
-	ctx context.Context, r *RecorderReconciler, recordingName, cntName, namespace string,
+	ctx context.Context,
+	r *RecorderReconciler,
+	kind profilerecordingapi.ProfileRecordingKind,
+	recordingName, cntName, namespace string,
 ) (map[string]string, error) {
-	errs := validation.IsDNS1123Label(recordingName)
-	if len(errs) > 0 {
-		return nil, errNameNotValid
+	if err := validateRecordingName(kind, recordingName); err != nil {
+		return nil, err
 	}
 
 	labels := map[string]string{
