@@ -1,6 +1,6 @@
-FROM hairyhenderson/upx:3.96 AS upx
+FROM hairyhenderson/upx:3.96@sha256:68bd1a05f70602a58c52a7f4813f021cb2cefc41fe5449a4400361abf18c2b58 AS upx
 
-FROM golang:1.26-alpine AS build
+FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
 
 RUN apk add --no-cache \
       make \
@@ -49,7 +49,7 @@ LABEL org.opencontainers.image.revision=$VCS_REF \
 
 ENTRYPOINT [ "/which" ]
 
-FROM alpine:3.23 AS alpine
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS alpine
 
 ARG OS=linux
 ARG ARCH=amd64
